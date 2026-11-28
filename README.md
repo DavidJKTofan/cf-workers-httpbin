@@ -141,7 +141,7 @@ Each group links to the file that implements it. The same list is served live at
 
 ## Quick start
 
-Requires Node.js 22.12 or later.
+Requires Node.js 22.23, 24.22 or 26.12, or a later release of the same line: the versions the [Cloudflare CLI](https://developers.cloudflare.com/cf/) (`cf`) supports. `npm install` adds `cf` to the project, so you do not need to install it globally.
 
 ```bash
 npm install
@@ -261,36 +261,40 @@ Every request passes through Cloudflare before it reaches the Worker. That chang
 
 ## Scripts
 
-| Command              | What it does                                                      |
-| -------------------- | ----------------------------------------------------------------- |
-| `npm run dev`        | Run the Worker and static assets locally with Wrangler            |
-| `npm test`           | Run the test suite inside the Workers runtime                     |
-| `npm run smoke`      | Send every endpoint example to a running server over HTTP         |
-| `npm run lint`       | Lint with oxlint, type-aware, so unawaited promises fail          |
-| `npm run format`     | Format with Prettier (`format:check` only reports)                |
-| `npm run typecheck`  | Type-check the Worker and the tests                               |
-| `npm run cf-typegen` | Regenerate `worker-configuration.d.ts` after changing bindings    |
-| `npm run check`      | Generated types, lint, formatting, type-check and tests in one go |
-| `npm run deploy`     | Deploy with Wrangler                                              |
+| Command              | What it does                                                        |
+| -------------------- | ------------------------------------------------------------------- |
+| `npm run dev`        | Run the Worker and static assets locally with `cf dev`              |
+| `npm test`           | Run the test suite inside the Workers runtime                       |
+| `npm run smoke`      | Send every endpoint example to a running server over HTTP           |
+| `npm run lint`       | Lint with oxlint, type-aware, so unawaited promises fail            |
+| `npm run format`     | Format with Prettier (`format:check` only reports)                  |
+| `npm run typecheck`  | Generate the types, then type-check the Worker and the tests        |
+| `npm run cf-typegen` | Generate `.cloudflare/types/index.d.ts` from `cloudflare.config.ts` |
+| `npm run check`      | Generated types, type-check, lint, formatting and tests in one go   |
+| `npm run deploy`     | Build and deploy with `cf deploy`                                   |
+
+## Configuration
+
+The Worker is configured in [`cloudflare.config.ts`](cloudflare.config.ts), a typed [`cf` configuration file](https://developers.cloudflare.com/cf/projects/cloudflare-config/): name, entrypoint, compatibility date and flags, the `ASSETS` binding and observability. `cf` builds it with Wrangler's bundler, whose settings (the static assets directory and source map upload) are in [`wrangler.config.ts`](wrangler.config.ts).
 
 ## Deploy
 
 Use the button above, or deploy from a clone:
 
 ```bash
-npx wrangler login
+npx cf auth login
 npm run deploy
 ```
 
-The button also connects your copy of the repository to [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), which then deploys every push to `main` with `npx wrangler deploy`. In that setup, merging a pull request is the deploy, so merge only when its checks pass. GitHub Actions never deploy: they only check.
+The button also connects your copy of the repository to [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), which then deploys every push to `main`. In that setup, merging a pull request is the deploy, so merge only when its checks pass. GitHub Actions never deploy: they only check. Check that the deploy command under **Settings** > **Build** is `npx cf deploy` or `npm run deploy`: Workers Builds defaults to `npx wrangler deploy`, which does not read `cloudflare.config.ts`.
 
-`wrangler.jsonc` turns the `workers.dev` URL and Preview URLs off, so a fresh deployment has no public URL until you give it one. Add a custom domain on a zone in the same account, either in the dashboard or in `wrangler.jsonc`:
+`cloudflare.config.ts` turns the `workers.dev` URL and Preview URLs off, so a fresh deployment has no public URL until you give it one. Add a custom domain on a zone in the same account, either in the dashboard or under `worker` in `cloudflare.config.ts`:
 
-```jsonc
-"routes": [{ "pattern": "httpbin.example.com", "custom_domain": true }]
+```ts
+domains: ['httpbin.example.com'],
 ```
 
-To use the `workers.dev` URL instead, set `"workers_dev": true`. Without routes in the file, Wrangler leaves domains you added in the dashboard alone.
+To use the `workers.dev` URL instead, set `workersDev: true`. Without `domains` in the file, `cf deploy` leaves domains you added in the dashboard alone.
 
 ## Continuous integration
 
@@ -300,7 +304,7 @@ Only people with write access to the repository, the owner and collaborators, ca
 
 | Workflow | When | What it checks |
 | --- | --- | --- |
-| [CI](.github/workflows/ci.yml) | Push to `main`, pull requests | Generated types, oxlint, Prettier, TypeScript and actionlint. The test suite on Node.js 22.12, 24 and 26. A `wrangler deploy --dry-run` bundle and a `wrangler check startup` profile, uploaded as the `worker-bundle` artifact. `npm run smoke` against `wrangler dev` |
+| [CI](.github/workflows/ci.yml) | Push to `main`, pull requests | Generated types, TypeScript, oxlint, Prettier and actionlint. The test suite on Node.js 22.23, 24 and 26. A `cf build`, checked with `cf deploy --prebuilt --dry-run` and profiled with `cf workers check`, uploaded as the `worker-bundle` artifact. `npm run smoke` against `cf dev` |
 | [Security](.github/workflows/security.yml) | Push to `main`, pull requests, weekly | CodeQL for the code and the workflows, zizmor for workflow security, dependency review on pull requests, npm registry signatures and runtime dependency advisories |
 | [Security audit](.github/workflows/security-audit.yml) | By hand, weekly, `main` only | A full audit with Cloudflare's [security-audit skill](https://github.com/cloudflare/security-audit-skill), run by OpenCode through Cloudflare AI Gateway, with Workers AI's gpt-oss-120b by default. The report is encrypted with OpenSSL so only you can read it. Skipped until you add a Cloudflare API token, and fails if the rest of its configuration is missing, see below |
 
@@ -475,7 +479,7 @@ That single entry registers the route and adds it to `GET /endpoints`, the 404 h
 
 ### Testing
 
-Tests run with [Vitest inside the Workers runtime](https://developers.cloudflare.com/workers/testing/vitest-integration/), using the real `wrangler.jsonc`.
+Tests run with [Vitest inside the Workers runtime](https://developers.cloudflare.com/workers/testing/vitest-integration/), using the real `cloudflare.config.ts`.
 
 - `test/routes.test.ts` and `test/service.test.ts` send requests through the Worker's default export, the entry point Cloudflare invokes.
 - `test/assets.test.ts` checks the web UI through the static assets binding: security headers, broken references, external links.
@@ -487,7 +491,7 @@ Tests run with [Vitest inside the Workers runtime](https://developers.cloudflare
 ### Debugging
 
 - `npm run dev`, then open <http://localhost:8787/cdn-cgi/local/explorer>. [Local Explorer](https://developers.cloudflare.com/workers/local-development/local-explorer/) shows the logs and traces of every local request.
-- For breakpoints, use the **Launch Wrangler** or **Attach to Wrangler** configuration in `.vscode/launch.json`.
+- For breakpoints, use the **Launch cf dev** or **Attach to cf dev** configuration in `.vscode/launch.json`.
 - Unhandled errors are logged as structured JSON (message, stack, method, path, Ray ID) and never returned to the client.
 - Source maps are uploaded on deploy, so stack traces in Workers Logs point at the TypeScript source.
 

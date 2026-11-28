@@ -1,5 +1,5 @@
 # Generated
-worker-configuration.d.ts
+.cloudflare/
 package-lock.json
 
 # Formatted by hand. test/docs.test.ts matches the README endpoint rows character for

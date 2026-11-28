@@ -1,17 +1,18 @@
 {
-	// Breakpoint debugging for the Worker.
+	// Breakpoint debugging for the Worker. `npm run dev` runs `cf dev`, which starts
+	// `wrangler dev` with its inspector on port 9229.
 	// https://developers.cloudflare.com/workers/observability/dev-tools/breakpoints/
 	"version": "0.2.0",
 	"configurations": [
 		{
-			"name": "Launch Wrangler",
+			"name": "Launch cf dev",
 			"command": "npm run dev",
 			"type": "node-terminal",
 			"request": "launch",
 			"sourceMaps": true
 		},
 		{
-			"name": "Attach to Wrangler",
+			"name": "Attach to cf dev",
 			"type": "node",
 			"request": "attach",
 			"port": 9229,
