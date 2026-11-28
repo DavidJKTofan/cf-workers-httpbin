@@ -1,6 +1,9 @@
 /**
- * For more details on how to configure Wrangler, refer to:
- * https://developers.cloudflare.com/workers/wrangler/configuration/
+ * No longer used: cloudflare.config.ts configures the Worker, and cf, the tests and CI
+ * ignore this file. It stays only while a Workers Builds connection still deploys with
+ * `npx wrangler deploy`, which reads this file instead. Keep it in step with
+ * cloudflare.config.ts until it is deleted, and add nothing new here.
+ * https://developers.cloudflare.com/cf/wrangler/migrate/#remove-the-wrangler-configuration
  */
 {
 	"$schema": "node_modules/wrangler/config-schema.json",

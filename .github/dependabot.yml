@@ -12,9 +12,9 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      # Wrangler and the Vitest plugin ship matching workerd versions; update them together.
+      # cf, Wrangler and the Vitest plugin each ship a workerd version; update them together.
       cloudflare:
-        patterns: ['wrangler', '@cloudflare/*']
+        patterns: ['cf', 'wrangler', '@cloudflare/*']
       tooling:
         patterns: ['*']
         update-types: [minor, patch]

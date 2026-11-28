@@ -91,7 +91,7 @@ jobs:
       # The Worker ships no runtime dependencies; this keeps it that way or clean.
       - name: Runtime dependencies
         run: npm audit --omit=dev --audit-level=high
-      # Advisories in the development toolchain (Wrangler, Vitest and their
+      # Advisories in the development toolchain (cf, Wrangler, Vitest and their
       # dependencies) are reported here but do not fail the build: some have no fix
       # yet, and none of this code is deployed. Dependabot raises the fixes.
       - name: Development dependencies (report only)

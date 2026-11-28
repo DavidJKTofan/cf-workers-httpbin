@@ -158,12 +158,13 @@ dist
 .yarn/install-state.gz
 .pnp.\*
 
-# wrangler project
+# Cloudflare project: local secrets, and the files cf and Wrangler generate
 
 .dev.vars*
 !.dev.vars.example
 .env*
 !.env.example
+.cloudflare/
 .wrangler/
 .DS_Store
 

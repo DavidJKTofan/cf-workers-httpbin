@@ -1,9 +1,9 @@
-# Lint, type-check, test, bundle and smoke-test every push to main and every pull request.
+# Lint, type-check, test, build and smoke-test every push to main and every pull request.
 #
 # Everything runs on standard GitHub-hosted runners, which are free for public
-# repositories, and nothing needs a secret or a Cloudflare account: `wrangler deploy
-# --dry-run` and `wrangler check startup` work without credentials. Pull requests from
-# forks therefore get the same checks.
+# repositories, and nothing needs a secret or a Cloudflare account: `cf build`,
+# `cf deploy --dry-run` and `cf workers check` work without credentials. Pull requests
+# from forks therefore get the same checks.
 name: CI
 
 on:
@@ -25,6 +25,8 @@ defaults:
     shell: bash
 
 env:
+  # cf runs Wrangler to build and serve the Worker; neither sends usage data from CI.
+  CF_SEND_TELEMETRY: 'false'
   WRANGLER_SEND_METRICS: 'false'
 
 jobs:
@@ -43,14 +45,15 @@ jobs:
       # --ignore-scripts: no dependency runs an install script. esbuild and workerd
       # find their platform binaries without one.
       - run: npm ci --ignore-scripts
-      - name: Generated types are current
-        run: npx wrangler types --check
+      # Generates .cloudflare/types/index.d.ts from cloudflare.config.ts with `cf workers
+      # types`, then type-checks. The types are not committed, so they always match the
+      # configuration and the installed runtime. oxlint's type-aware rules need them too.
+      - name: Generated types and TypeScript
+        run: npm run typecheck
       - name: oxlint (type-aware, includes no-floating-promises)
         run: npx oxlint --format=github
       - name: Prettier
         run: npm run format:check
-      - name: TypeScript
-        run: npm run typecheck
       - name: actionlint
         uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
@@ -63,8 +66,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest release the toolchain supports (see README), and the LTS lines.
-        node: ['22.12.0', '24', '26']
+        # The oldest release cf supports (see README), and the LTS lines.
+        node: ['22.23.0', '24', '26']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,7 +81,7 @@ jobs:
       - run: npm test
 
   build:
-    name: Bundle and startup profile
+    name: Build and startup profile
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -90,23 +93,38 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci --ignore-scripts
-      # Validates wrangler.jsonc, bundles the Worker and reads the assets directory
-      # exactly as a deploy would, then stops before uploading anything.
-      - name: wrangler deploy --dry-run
-        run: npx wrangler deploy --dry-run --outdir dist --metafile dist/bundle-meta.json
+      # Bundles the Worker and copies the assets into .cloudflare/output/v1, exactly as a
+      # deploy would.
+      - name: cf build
+        run: npx cf build
+      # Validates the Build Output (bindings, assets, settings) as a deploy would, then
+      # stops before sending any request.
+      - name: cf deploy --dry-run
+        run: npx cf deploy --prebuilt --dry-run
       # Bundle size and a CPU profile of the Worker's startup phase. The timing comes
       # from this runner, not from Cloudflare, so it is for comparison, not a limit.
-      - name: wrangler check startup
-        run: npx wrangler check startup --outfile dist/worker-startup.cpuprofile | tee "$RUNNER_TEMP/startup.txt"
+      - name: cf workers check
+        run: |
+          mkdir -p dist
+          cp -R .cloudflare/output dist/build-output
+          npx cf workers check --prebuilt --outfile dist/worker-startup.cpuprofile > "$RUNNER_TEMP/startup.json"
       - name: Summary
         run: |
           {
             echo '### Worker bundle and startup'
             echo
             # Indented four spaces: a Markdown code block.
-            grep -E 'Bundle:|Profile window|Sampled time|Active:|Idle:|Samples:' "$RUNNER_TEMP/startup.txt" | sed -E 's/^[│ ]+/    /'
+            jq -r '
+              def kib: . / 1024 * 100 | round / 100 | "\(.) KiB";
+              "    Bundle: \(.bundle.sizeBytes | kib) / gzip: \(.bundle.gzipSizeBytes | kib)",
+              "    Profile window: \(.startup.profileWindowMs) ms",
+              "    Sampled time: \(.startup.sampledTimeMs) ms",
+              "    Active: \(.startup.activeTimeMs) ms (including \(.startup.garbageCollectionTimeMs) ms garbage collection)",
+              "    Idle: \(.startup.idleTimeMs) ms",
+              "    Samples: \(.startup.sampleCount)"
+            ' "$RUNNER_TEMP/startup.json"
             echo
-            echo 'For a flame graph, open worker-startup.cpuprofile from the worker-bundle artifact in Chrome DevTools or VS Code.'
+            echo 'The worker-bundle artifact holds the Build Output (build-output/) and the startup profile. For a flame graph, open worker-startup.cpuprofile in Chrome DevTools or VS Code.'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -116,7 +134,7 @@ jobs:
           retention-days: 7
 
   smoke:
-    name: Smoke test (wrangler dev)
+    name: Smoke test (cf dev)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -128,15 +146,16 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci --ignore-scripts
-      # Left running in the background; the runner stops it when the job ends.
-      - name: Start wrangler dev
-        run: npx wrangler dev --ip 127.0.0.1 --port 8787 --show-interactive-dev-session=false > "$RUNNER_TEMP/wrangler-dev.log" 2>&1 &
+      # Left running in the background; the runner stops it when the job ends. cf dev
+      # passes the arguments after -- to wrangler dev.
+      - name: Start cf dev
+        run: npx cf dev -- --ip 127.0.0.1 --port 8787 --show-interactive-dev-session=false > "$RUNNER_TEMP/cf-dev.log" 2>&1 &
       # Waits for the server, then sends every endpoint's example request from
       # GET /endpoints and fails on any 5xx, timeout or missing security header.
       - name: Smoke test every endpoint
         run: npm run smoke
         env:
           HTTPBIN: http://127.0.0.1:8787
-      - name: wrangler dev log
+      - name: cf dev log
         if: always()
-        run: cat "$RUNNER_TEMP/wrangler-dev.log"
+        run: cat "$RUNNER_TEMP/cf-dev.log"
