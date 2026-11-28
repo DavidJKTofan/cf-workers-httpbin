@@ -4,23 +4,31 @@ Conventions for anyone, human or coding agent, changing this repository. `README
 
 ## What this is
 
-An httpbin-style HTTP testing service on Cloudflare Workers. A TypeScript Worker (`src/`) answers the API; a static web UI (`public/`) is served by Workers Static Assets without invoking the Worker. There is no build step for the UI and no runtime dependency.
+An httpbin-style HTTP testing service on Cloudflare Workers. A TypeScript Worker (`src/`) answers the API; a static web UI (`public/`) is served by Workers Static Assets without invoking the Worker. There is no build step for the UI and no runtime dependency. The project is developed and deployed with the [Cloudflare CLI](https://developers.cloudflare.com/cf/) (`cf`), which builds the Worker with Wrangler's bundler.
 
 ## Commands
 
-| Command              | Use it                                                                    |
-| -------------------- | ------------------------------------------------------------------------- |
-| `npm run dev`        | Local server on <http://localhost:8787>                                   |
-| `npm run check`      | Before every commit: generated types, lint, formatting, type-check, tests |
-| `npm test`           | Tests only (Vitest inside the Workers runtime)                            |
-| `npm run lint`       | oxlint, type-aware. Fails on warnings                                     |
-| `npm run format`     | Prettier. `format:check` reports without writing                          |
-| `npm run smoke`      | Every endpoint example against a running server; `HTTPBIN` picks it       |
-| `npm run typecheck`  | Type-check `src/` and `test/`                                             |
-| `npm run cf-typegen` | After any change to bindings or flags in `wrangler.jsonc`                 |
-| `npm run deploy`     | `wrangler deploy`. Only when asked to deploy                              |
+| Command              | Use it                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `npm run dev`        | `cf dev`: local server on <http://localhost:8787>                                       |
+| `npm run check`      | Before every commit: generated types, type-check, lint, formatting, tests               |
+| `npm test`           | Tests only (Vitest inside the Workers runtime)                                          |
+| `npm run lint`       | oxlint, type-aware. Fails on warnings. Needs the generated types (`npm run cf-typegen`) |
+| `npm run format`     | Prettier. `format:check` reports without writing                                        |
+| `npm run smoke`      | Every endpoint example against a running server; `HTTPBIN` picks it                     |
+| `npm run typecheck`  | Generate the types, then type-check `src/`, `test/` and the config files                |
+| `npm run cf-typegen` | `cf workers types`: writes `.cloudflare/types/index.d.ts` from `cloudflare.config.ts`   |
+| `npm run deploy`     | `cf deploy`. Only when asked to deploy                                                  |
 
-Requires Node.js 22.12 or later.
+Requires Node.js 22.23, 24.22 or 26.12, or a later release of the same line: the versions `cf` supports.
+
+## Configuration and the cf CLI
+
+- **`cloudflare.config.ts` configures the Worker:** name, entrypoint, compatibility date and flags, bindings, observability, `workersDev` and `previewUrls`. See <https://developers.cloudflare.com/cf/projects/cloudflare-config/>. Binding types are inferred from it, and importing the entrypoint with `with { type: 'cf-worker' }` types the Worker's exports too.
+- **`wrangler.config.ts` holds the build settings** of Wrangler's bundler: `assetsDirectory` and `uploadSourceMaps`. Its format is experimental. The Vitest plugin reads only `cloudflare.config.ts`, so `vitest.config.ts` passes `assetsDirectory` on itself.
+- **`wrangler.jsonc` is no longer read** by `cf`, the tests or CI. It stays only while a Workers Builds connection still deploys with `npx wrangler deploy`, which reads it and ignores `cloudflare.config.ts`; until it is deleted, keep it in step. Do not add anything to it.
+- **Use `cf` for Cloudflare tasks**, through `npx cf` so the project's pinned version runs. To find a command, describe the task with `cf cli search "<task>"`, inspect the match with `cf schema <command>` or `--help`, and preview changes with `--dry-run`. `cf docs search "<question>"` searches the documentation. Keep searches generic: no account IDs, domains, email addresses or tokens. See <https://developers.cloudflare.com/cf/agents/>.
+- **`.cloudflare/` is generated and git-ignored:** types, Build Output (`.cloudflare/output/v1/`) and local state.
 
 ## Rules that keep the project coherent
 
@@ -38,10 +46,10 @@ Follow <https://developers.cloudflare.com/workers/best-practices/workers-best-pr
 - **No floating promises.** `await` it, `return` it, or pass it to `ctx.waitUntil()`. Streaming responses use the pull-based `timedStream` helper instead of a detached writer loop. `npm run lint` fails on a floating or misused promise.
 - **Do not buffer what you can stream, and bound what you must buffer.** Request bodies are read through `readBody()`, which enforces `LIMITS.bodyBytes`.
 - **Bindings, not REST calls.** Assets are read through `env.ASSETS`.
-- **`Env` is generated.** Never hand-write it. Run `npm run cf-typegen` and commit `worker-configuration.d.ts`.
+- **`Env` is generated.** Never hand-write it. `npm run cf-typegen` (`cf workers types`) writes it, with the Workers runtime types, to `.cloudflare/types/index.d.ts`; `npm run typecheck`, `cf dev` and `cf build` regenerate it. The file is not committed, so a dependency update never leaves it stale.
 - **Web Crypto for anything secret-like.** Compare credentials with `safeEqual()` (`crypto.subtle.timingSafeEqual` over hashes), never `===`.
 - **Structured logs.** `console.error(JSON.stringify({ message, ... }))`, so entries are searchable in Workers Logs.
-- **Configuration.** Keep `compatibility_date` recent, keep `nodejs_compat`, `upload_source_maps` and `observability` on, and keep secrets out of `wrangler.jsonc` and the repository.
+- **Configuration.** Keep `compatibilityDate` recent, keep `nodejs_compat`, `uploadSourceMaps` and `observability` on, and keep secrets out of `cloudflare.config.ts` and the repository. Declare a secret the Worker reads as `bindings.secret()`, and upload its value with `cf deploy --secrets-file <path>` or `cf workers secrets update`.
 - **Pre-compressed bodies** need `encodeBody: 'manual'`. Do not re-wrap such a Response (`new Response(body, response)` drops the option); mutate its headers instead, as `applyCommonHeaders` does.
 
 Cloudflare's products change quickly. Check the current documentation before relying on memory: any docs page is available as Markdown by appending `index.md` to its URL, and <https://developers.cloudflare.com/workers/llms.txt> indexes them.
@@ -57,13 +65,14 @@ References: [HTTP headers](https://developers.cloudflare.com/fundamentals/refere
 
 ## Local development and debugging
 
-- **Local Explorer** is built into the dev server at <http://localhost:8787/cdn-cgi/local/explorer> (Wrangler 4.118 or later). It shows the logs and traces of every local request, which is the fastest way to see why one failed. Its API, described by an OpenAPI document at `/cdn-cgi/local/explorer/api`, exposes the same data to scripts and agents; for example `POST /cdn-cgi/local/explorer/api/local/observability/query` runs read-only SQL over captured traces and logs. See <https://developers.cloudflare.com/workers/local-development/local-explorer/>.
-- **Breakpoints:** `.vscode/launch.json` has launch and attach configurations for `wrangler dev`.
-- **Local differences:** there is no Cloudflare edge in front of `wrangler dev`, so Cloudflare-added headers are mostly absent, `CF-Connecting-IP` may be missing (`origin` falls back to `unknown`), and `/cdn-cgi/trace` comes from the Worker fallback.
+- **Local Explorer** is built into the dev server (`npm run dev`) at <http://localhost:8787/cdn-cgi/local/explorer>. It shows the logs and traces of every local request, which is the fastest way to see why one failed. Its API, described by an OpenAPI document at `/cdn-cgi/local/explorer/api`, exposes the same data to scripts and agents; for example `POST /cdn-cgi/local/explorer/api/local/observability/query` runs read-only SQL over captured traces and logs. See <https://developers.cloudflare.com/workers/local-development/local-explorer/>.
+- **Breakpoints:** `.vscode/launch.json` has launch and attach configurations for `cf dev`, which runs `wrangler dev` with its inspector on port 9229.
+- **Arguments for the dev server** go after `--`, for example `npx cf dev -- --port 8788`. `cf dev` passes them to `wrangler dev`.
+- **Local differences:** there is no Cloudflare edge in front of `cf dev`, so Cloudflare-added headers are mostly absent, `CF-Connecting-IP` may be missing (`origin` falls back to `unknown`), and `/cdn-cgi/trace` comes from the Worker fallback.
 
 ## Testing
 
-Tests run in `workerd` through `@cloudflare/vitest-plugin`, with the real `wrangler.jsonc`. See <https://developers.cloudflare.com/workers/testing/vitest-integration/>.
+Tests run in `workerd` through `@cloudflare/vitest-plugin`, with the real `cloudflare.config.ts` (`config: true`) and the assets directory from `wrangler.config.ts`. See <https://developers.cloudflare.com/workers/testing/vitest-integration/>.
 
 - Use `call()` from `test/helpers.ts` by default. It goes through `exports.default.fetch`, the entry point Cloudflare invokes, and does not follow redirects.
 - Use `direct()` only when the fetch path would hide what you are testing. It returns the Response exactly as the handler built it, which is how the compression tests prove the bytes are really encoded.
@@ -85,8 +94,8 @@ Tests run in `workerd` through `@cloudflare/vitest-plugin`, with the real `wrang
 
 Workflows live in `.github/workflows/`. `README.md` describes what each one checks.
 
-- **`npm run check` and CI run the same checks.** Add a check to both or to neither. CI adds only what needs a runner: the Node.js version matrix, the dry-run bundle and startup profile, the smoke test against `wrangler dev`, and the security scans.
-- **CI needs no secrets and no Cloudflare account.** Use commands that work without credentials, such as `wrangler deploy --dry-run` and `wrangler check startup`, so pull requests from forks are checked in full. Only the security audit uses secrets, and it reads them from the `security-audit` environment.
+- **`npm run check` and CI run the same checks.** Add a check to both or to neither. CI adds only what needs a runner: the Node.js version matrix, the build, dry-run deploy and startup profile, the smoke test against `cf dev`, and the security scans.
+- **CI needs no secrets and no Cloudflare account.** Use commands that work without credentials, such as `cf build`, `cf deploy --prebuilt --dry-run` and `cf workers check`, so pull requests from forks are checked in full. Only the security audit uses secrets, and it reads them from the `security-audit` environment.
 - **Pin every action to a full commit SHA**, with its version in a comment: `uses: owner/action@<sha> # v1.2.3`. Dependabot updates both.
 - **Least privilege.** Workflows default to `contents: read`, and a job asks for more only for what it does, such as `security-events: write` to upload results. Check out with `persist-credentials: false`, and install with `npm ci --ignore-scripts`.
 - **No new tools without need.** Use what the runner image already provides (OpenSSL, tar, curl, jq) or what `npm ci` installs. Every added tool is another supply-chain dependency. When a job needs one, take it from the runner's Ubuntu archive (as the audit does with ripgrep) or pin it by checksum and verify before use (as the audit does with OpenCode). Never install with lifecycle scripts enabled.
@@ -94,11 +103,11 @@ Workflows live in `.github/workflows/`. `README.md` describes what each one chec
 - **Models go through Cloudflare AI Gateway only.** No provider API key is stored in GitHub: the audit holds a Cloudflare API token, and third-party models are paid with Unified Billing. Name models as AI Gateway does (`workers-ai/@cf/...`, `anthropic/...`, `openai/...`).
 - **The security audit runs only on trusted code.** Never trigger it, or any job that gives an agent a token, on `pull_request`: code in a pull request from a fork could instruct the agent. Keep it manual or scheduled, on `main`. Its permissions live in `.github/security-audit/opencode.json`, deny by default: widen them only for something the skill cannot work without. Keep its limits: the gateway's spend limit, the agent `steps`, and the timeouts. Keep its requests tagged `app: security-audit` (spend limits filter on it) and out of the gateway's logs (`collectLog: false`). Start it with `gh workflow run security-audit.yml --ref main`. `README.md` lists its inputs and schedule.
 - **Audit findings stay private.** Never post them to issues, pull request comments or logs, and keep the agent's output and event log out of the workflow log. They leave the run only as the short-lived `security-audit` artifact, encrypted with OpenSSL CMS to `SECURITY_AUDIT_RECIPIENT_CERT`. Never upload the plain report. Confirmed findings become draft private security advisories.
-- **GitHub Actions never deploy.** A deployment connected to Workers Builds, as the Deploy button sets up, deploys every push to `main`, so merging a pull request is the deploy: merge only when its checks pass. Otherwise deploy with `npm run deploy`, and only when asked.
+- **GitHub Actions never deploy.** A deployment connected to Workers Builds, as the Deploy button sets up, deploys every push to `main`, so merging a pull request is the deploy: merge only when its checks pass. Its deploy command must be `npx cf deploy`. Otherwise deploy with `npm run deploy` after `npx cf auth login`, and only when asked.
 
 ## Commits, pull requests and privacy
 
 - Write plain, descriptive commit messages and pull request descriptions about the change itself. Do not add tool, assistant or co-author attribution lines.
 - This repository is public. Never commit account IDs, zone IDs, API tokens, email addresses, real client IP addresses, or the hostnames of private deployments. Use `example.com` and the documentation ranges (`203.0.113.0/24`, `2001:db8::/32`) in examples and tests.
-- `wrangler.jsonc` carries no account-specific routes or IDs: custom domains are attached in the dashboard. It keeps `workers_dev` and `preview_urls` set to `false` on purpose, so the Worker is reachable only through custom domains.
+- `cloudflare.config.ts` carries no account-specific domains, routes or IDs, and no `accountId`: custom domains are attached in the dashboard, and `cf deploy` leaves them alone while the file lists no `domains`. It keeps `workersDev` and `previewUrls` set to `false` on purpose, so the Worker is reachable only through custom domains.
 - Keep the disclaimer in `README.md` and the short version in the page footer intact.
