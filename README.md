@@ -277,8 +277,6 @@ Every request passes through Cloudflare before it reaches the Worker. That chang
 
 The Worker is configured in [`cloudflare.config.ts`](cloudflare.config.ts), a typed [`cf` configuration file](https://developers.cloudflare.com/cf/projects/cloudflare-config/): name, entrypoint, compatibility date and flags, the `ASSETS` binding and observability. `cf` builds it with Wrangler's bundler, whose settings (the static assets directory and source map upload) are in [`wrangler.config.ts`](wrangler.config.ts).
 
-`wrangler.jsonc` is the configuration from before the move to `cf`. Nothing in the project reads it any more, and it will be deleted. It stays for now because a Workers Builds connection whose deploy command is still `npx wrangler deploy` deploys from it.
-
 ## Deploy
 
 Use the button above, or deploy from a clone:
@@ -288,7 +286,7 @@ npx cf auth login
 npm run deploy
 ```
 
-The button also connects your copy of the repository to [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), which then deploys every push to `main`. In that setup, merging a pull request is the deploy, so merge only when its checks pass. GitHub Actions never deploy: they only check. Check that the deploy command under **Settings** > **Build** is `npx cf deploy`: Workers Builds defaults to `npx wrangler deploy`, which reads `wrangler.jsonc` instead of `cloudflare.config.ts`.
+The button also connects your copy of the repository to [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/), which then deploys every push to `main`. In that setup, merging a pull request is the deploy, so merge only when its checks pass. GitHub Actions never deploy: they only check. Check that the deploy command under **Settings** > **Build** is `npx cf deploy` or `npm run deploy`: Workers Builds defaults to `npx wrangler deploy`, which does not read `cloudflare.config.ts`.
 
 `cloudflare.config.ts` turns the `workers.dev` URL and Preview URLs off, so a fresh deployment has no public URL until you give it one. Add a custom domain on a zone in the same account, either in the dashboard or under `worker` in `cloudflare.config.ts`:
 
