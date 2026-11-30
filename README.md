@@ -436,6 +436,7 @@ Start with `.security-audit/report/REPORT.md`. The agent's event log is in `.sec
 - Also turn on **Private vulnerability reporting**, so that anyone can report a vulnerability privately. Reports arrive as draft security advisories, where confirmed audit findings go too.
 - Under **Settings > Actions > General**, keep the workflow permissions at **Read repository contents and packages permissions**, and keep GitHub Actions from creating or approving pull requests. Each workflow asks for anything more itself.
 - On the same page, set approval for fork pull request workflows to **Require approval for all external contributors**. CI and Security then run on a pull request from someone without write access only after you approve it, under the pull request's **Checks** tab.
+- Under **Settings > General > Pull Requests**, turn on **Automatically delete head branches**, so a branch goes away once its pull request is merged.
 - Under **Settings > Rules > Rulesets**, a ruleset for `main` requires a pull request, the eleven CI and Security jobs, and no new CodeQL or zizmor alert of high severity or above. It also blocks force pushes and deleting `main`. Where Workers Builds deploys `main`, a failing check therefore also blocks a deploy. When a job is renamed or added, update the ruleset's required checks to match, after the job has run once.
 
 ## Project structure
@@ -500,6 +501,7 @@ Tests run with [Vitest inside the Workers runtime](https://developers.cloudflare
 - `/response-headers` cannot override `Content-Type` or framing headers, so the JSON body is never rendered as HTML.
 - `/redirect-to` is an open redirect by design. If you host this publicly and that concerns you, restrict it with a WAF rule.
 - `/status/:code` accepts 200 to 599. A Worker cannot send a 1xx as its final response.
+- `/digest-auth` hashes with MD5, as [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616) digest authentication specifies by default, so that HTTP clients under test can interoperate. The password is a test value from the URL path; nothing is stored or protected. CodeQL flags this as `js/insufficient-password-hash`, in the endpoint and in its test, and those alerts are dismissed as intended.
 - Every Worker response carries permissive CORS headers. The service holds no credentials or user data.
 - A link such as `/#GET:/status/418` fills in the request form in the web UI. It never sends anything by itself, and the fragment is not transmitted to the server.
 
