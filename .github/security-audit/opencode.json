@@ -2,15 +2,22 @@
 	"$schema": "https://opencode.ai/config.json",
 	"share": "disabled",
 	"autoupdate": false,
-	"enabled_providers": ["cloudflare-ai-gateway"],
+	"enabled_providers": ["ai-gateway"],
 	"provider": {
-		"cloudflare-ai-gateway": {
+		"ai-gateway": {
+			"name": "Cloudflare AI Gateway REST API",
+			"npm": "@ai-sdk/openai-compatible",
 			"options": {
-				"metadata": { "app": "security-audit" },
-				"collectLog": false
+				"baseURL": "https://api.cloudflare.com/client/v4/accounts/{env:CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+				"apiKey": "{env:CLOUDFLARE_API_TOKEN}",
+				"headers": {
+					"cf-aig-gateway-id": "{env:CLOUDFLARE_GATEWAY_ID}",
+					"cf-aig-metadata": "{\"app\":\"security-audit\"}",
+					"cf-aig-collect-log": "false"
+				}
 			},
 			"models": {
-				"workers-ai/@cf/openai/gpt-oss-120b": {
+				"@cf/openai/gpt-oss-120b": {
 					"name": "gpt-oss-120b (Workers AI)",
 					"reasoning": true,
 					"tool_call": true,
