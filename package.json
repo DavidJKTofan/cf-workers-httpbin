@@ -24,10 +24,10 @@
 		"@types/node": "^26.6.6",
 		"cf": "^1.0.0-rc.6",
 		"oxlint": "^1.94.0",
-		"oxlint-tsgolint": "^7.0.2007",
+		"oxlint-tsgolint": "^7.0.2008",
 		"prettier": "^3.10.1",
 		"typescript": "^7.0.2",
-		"vitest": "^5.1.0",
+		"vitest": "^5.1.1",
 		"wrangler": "^4.169.0"
 	}
 }
