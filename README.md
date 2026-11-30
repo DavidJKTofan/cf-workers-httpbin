@@ -306,7 +306,7 @@ Only people with write access to the repository, the owner and collaborators, ca
 | --- | --- | --- |
 | [CI](.github/workflows/ci.yml) | Push to `main`, pull requests | Generated types, TypeScript, oxlint, Prettier and actionlint. The test suite on Node.js 22.23, 24 and 26. A `cf build`, checked with `cf deploy --prebuilt --dry-run` and profiled with `cf workers check`, uploaded as the `worker-bundle` artifact. `npm run smoke` against `cf dev` |
 | [Security](.github/workflows/security.yml) | Push to `main`, pull requests, weekly | CodeQL for the code and the workflows, zizmor for workflow security, dependency review on pull requests, npm registry signatures and runtime dependency advisories |
-| [Security audit](.github/workflows/security-audit.yml) | By hand, weekly, `main` only | A full audit with Cloudflare's [security-audit skill](https://github.com/cloudflare/security-audit-skill), run by OpenCode through the Cloudflare AI Gateway REST API, with Workers AI's gpt-oss-120b by default. The report is encrypted with OpenSSL so only you can read it. Skipped until you add a Cloudflare API token, and fails if the rest of its configuration is missing, see below |
+| [Security audit](.github/workflows/security-audit.yml) | By hand, weekly, `main` only | A full audit with Cloudflare's [security-audit skill](https://github.com/cloudflare/security-audit-skill), run by OpenCode through the Cloudflare AI Gateway REST API, with Workers AI's GLM-5.3 by default. The report is encrypted with OpenSSL so only you can read it. Skipped until you add a Cloudflare API token, and fails if the rest of its configuration is missing, see below |
 
 [Dependabot](.github/dependabot.yml) proposes npm and GitHub Actions updates once a week, grouped, and only for releases at least a week old. Every action is pinned to a full commit SHA, which Dependabot keeps current.
 
@@ -314,14 +314,14 @@ Only people with write access to the repository, the owner and collaborators, ca
 
 ### Security audit
 
-The audit runs Cloudflare's security-audit skill with the [OpenCode](https://opencode.ai) agent, and every model call goes through [Cloudflare AI Gateway](https://developers.cloudflare.com/ai-gateway/). GitHub holds a Cloudflare API token, never a provider key. The default model is Workers AI's [`@cf/openai/gpt-oss-120b`](https://developers.cloudflare.com/workers-ai/models/gpt-oss-120b/). Anthropic and OpenAI models work through the same gateway, paid with [Unified Billing](https://developers.cloudflare.com/ai-gateway/features/unified-billing/) credits. The agent is OpenCode rather than Claude Code because Claude Code speaks only the Anthropic Messages API, which AI Gateway does not offer for Workers AI models.
+The audit runs Cloudflare's security-audit skill with the [OpenCode](https://opencode.ai) agent, and every model call goes through [Cloudflare AI Gateway](https://developers.cloudflare.com/ai-gateway/). GitHub holds a Cloudflare API token, never a provider key. The default model is Workers AI's [`@cf/zai-org/glm-5.3`](https://developers.cloudflare.com/workers-ai/models/glm-5.3/), an agentic coding model with tool calling and a 1M-token context window. It needs the Workers Paid plan or AI Gateway credits, and costs $1.40 per million input tokens and $4.40 per million output tokens. Anthropic and OpenAI models work through the same gateway, paid with [Unified Billing](https://developers.cloudflare.com/ai-gateway/features/unified-billing/) credits. The agent is OpenCode rather than Claude Code because Claude Code speaks only the Anthropic Messages API, which AI Gateway does not offer for Workers AI models.
 
 This is the one workflow that costs money. GitHub runs it for free, but its model calls are billed to your Cloudflare account, and a full audit is long and makes many of them.
 
 #### When it runs
 
 - **By hand**, from `main`. See [Run it](#run-it).
-- **Weekly**, every Monday at 03:17 UTC, on `main`, with the `standard` profile, gpt-oss-120b and `high` reasoning effort. GitHub turns off scheduled workflows in a public repository after 60 days without activity; turn it back on under **Actions**. To stop the weekly run, remove the `schedule` trigger from the workflow, or turn the workflow off:
+- **Weekly**, every Monday at 03:17 UTC, on `main`, with the `standard` profile, GLM-5.3 and `high` reasoning effort. GitHub turns off scheduled workflows in a public repository after 60 days without activity; turn it back on under **Actions**. To stop the weekly run, remove the `schedule` trigger from the workflow, or turn the workflow off:
 
   ```bash
   gh workflow disable security-audit.yml
@@ -339,7 +339,7 @@ Under **Actions > Security audit > Run workflow**, keep the branch on `main` and
 | Input | Default | What it sets |
 | --- | --- | --- |
 | `profile` | `standard` | How thoroughly the skill covers the code: `quick`, `standard` or `deep` |
-| `model` | `@cf/openai/gpt-oss-120b` | The model, named as the AI Gateway REST API names it, and declared in `opencode.json` |
+| `model` | `@cf/zai-org/glm-5.3` | The model, named as the AI Gateway REST API names it, and declared in `opencode.json` |
 | `reasoning` | `high` | Reasoning effort: `low`, `medium` or `high` |
 | `agent_budget` | empty | The most agent runs the skill may plan for. Empty lets it choose |
 
@@ -353,9 +353,9 @@ gh workflow run security-audit.yml --ref main -f profile=quick
 gh run watch "$(gh run list --workflow security-audit.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
 
-A run takes up to two hours. Its log shows only the configuration checks, the certificate fingerprint and OpenCode's exit status. The findings are in the encrypted artifact: see [Read the report](#read-the-report).
+A run takes up to two hours. Its log shows only the configuration checks, the certificate fingerprint, OpenCode's exit status and the agent's one-word final status (`complete` or `incomplete`). A run that ends without `.security-audit/REPORT.md` fails, whatever OpenCode reports, because it audited nothing. The findings are in the encrypted artifact: see [Read the report](#read-the-report).
 
-OpenCode calls the [AI Gateway REST API](https://developers.cloudflare.com/ai-gateway/usage/rest-api/) (`/ai/v1/chat/completions`) through the OpenAI-compatible SDK built into its binary, so it installs no provider package at runtime. Models are named as that API names them: `@cf/openai/gpt-oss-120b`, `anthropic/claude-opus-5-5` or `openai/gpt-5.5`. Every model the audit may use must be declared, with its context and output limits, under `provider.ai-gateway.models` in [`.github/security-audit/opencode.json`](.github/security-audit/opencode.json), as gpt-oss-120b is; the run stops with an error naming the model otherwise. Mark a model that supports reasoning effort with `"reasoning": true`: without it OpenCode offers no `reasoning` levels for it. gpt-oss-120b is much smaller than frontier models and has a 128,000-token context window, so expect a shallower audit, and try the `quick` profile first.
+OpenCode calls the [AI Gateway REST API](https://developers.cloudflare.com/ai-gateway/usage/rest-api/) (`/ai/v1/chat/completions`) through the OpenAI-compatible SDK built into its binary, so it installs no provider package at runtime. Models are named as that API names them: `@cf/zai-org/glm-5.3`, `anthropic/claude-opus-5-5` or `openai/gpt-5.5`. Every model the audit may use must be declared, with its context and output limits, under `provider.ai-gateway.models` in [`.github/security-audit/opencode.json`](.github/security-audit/opencode.json), as GLM-5.3 and gpt-oss-120b are; the run stops with an error naming the model otherwise. Mark a model that supports reasoning effort with `"reasoning": true`: without it OpenCode offers no `reasoning` levels for it. GLM-5.3's context limit is set to 262,144 tokens, a quarter of what it accepts: OpenCode resends the whole conversation on every step and compacts it as it nears that limit, which keeps each step, and the bill, bounded. gpt-oss-120b is declared too, but it proved too small for this skill: it searched for a script to run and wrote no report.
 
 #### Set it up
 

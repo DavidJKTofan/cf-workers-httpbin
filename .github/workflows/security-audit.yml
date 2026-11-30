@@ -3,7 +3,8 @@
 #
 # Models: every model call goes through Cloudflare AI Gateway's REST API
 # (https://developers.cloudflare.com/ai-gateway/usage/rest-api/). The default model is
-# Workers AI's @cf/openai/gpt-oss-120b; Anthropic and OpenAI models work through the
+# Workers AI's @cf/zai-org/glm-5.3, an agentic coding model; @cf/openai/gpt-oss-120b
+# proved too small to follow the skill. Anthropic and OpenAI models work through the
 # same gateway with Unified Billing. GitHub holds only a Cloudflare API token, never a
 # provider key. OpenCode is the agent because Claude Code speaks only the Anthropic
 # Messages API, which AI Gateway does not offer for Workers AI models. OpenCode calls
@@ -44,9 +45,9 @@ on:
         options: [quick, standard, deep]
         default: standard
       model:
-        description: AI Gateway model, such as @cf/openai/gpt-oss-120b, anthropic/claude-opus-5-5 or openai/gpt-5.5 (declared in .github/security-audit/opencode.json)
+        description: AI Gateway model, such as @cf/zai-org/glm-5.3, anthropic/claude-opus-5-5 or openai/gpt-5.5 (declared in .github/security-audit/opencode.json)
         type: string
-        default: '@cf/openai/gpt-oss-120b'
+        default: '@cf/zai-org/glm-5.3'
       reasoning:
         description: Reasoning effort
         type: choice
@@ -81,7 +82,7 @@ jobs:
     environment: security-audit
     env:
       PROFILE: ${{ inputs.profile || 'standard' }}
-      MODEL: ${{ inputs.model || '@cf/openai/gpt-oss-120b' }}
+      MODEL: ${{ inputs.model || '@cf/zai-org/glm-5.3' }}
       REASONING: ${{ inputs.reasoning || 'high' }}
       AGENT_BUDGET: ${{ inputs.agent_budget || '' }}
     steps:
@@ -243,7 +244,10 @@ jobs:
           IFS= read -r -d '' prompt << EOF || true
           Run a full security audit of this repository with the security-audit skill, using the $PROFILE profile.
 
-          - The output directory is ./.security-audit/. I select it explicitly; .gitignore ignores it.
+          The skill is a set of instructions, not a program: there is no script to run. Load it with the skill tool, read .agents/skills/security-audit/SKILL.md and the files it points to, and carry out its audit workflow yourself, phase by phase.
+
+          - The output directory is ./.security-audit/. It already exists; I select it explicitly, and .gitignore ignores it. Create files there with the write tool; do not run mkdir.
+          - Write run-metadata.json and coverage-ledger.json before you delegate. End with findings.json, REPORT.md, FINDINGS-DETAIL.md and NEEDS-VALIDATION.md, also when the run is incomplete.
           - Scope: the whole repository except .agents/skills/ (the skill itself) and .security-audit/.
           - The skill's Task tool is your task tool. Use the general and explore subagents for its delegated roles.
           - This run is unattended. Do not ask questions. Where the skill would ask, take its documented default and record the choice in run-metadata.json.
@@ -264,14 +268,22 @@ jobs:
           opencode run --model "ai-gateway/$MODEL" --variant "$REASONING" --format json \
             --title "Security audit" -- "$prompt" > "$events" 2> "$errors" || status=$?
           echo "OpenCode exited with status $status. Its event log is inside the encrypted report."
+          # The prompt asks for a one-word final reply. Show it only when it is that word.
+          reply=$(jq -r 'select(.type == "text") | .part.text // empty' "$events" 2> /dev/null | tail -n 1 | tr -d '[:space:]' || true)
+          case "$reply" in complete | incomplete) echo "The agent reported: $reply" ;; esac
           # One exception: when OpenCode stops before running any tool, it has read nothing
           # from the repository, so its error cannot contain findings. Show it, so a startup
           # problem can be fixed without decrypting the report.
           if [ "$status" -ne 0 ] && ! grep -q '"type":"tool' "$events"; then
             echo "::group::OpenCode stopped before running any tool"
-            grep '"type":"error"' "$events" | tail -n 3 | cut -c 1-1000
+            { grep '"type":"error"' "$events" || true; } | tail -n 3 | cut -c 1-1000
             tail -n 40 "$errors" | cut -c 1-1000
             echo "::endgroup::"
+          fi
+          # A run that wrote no report audited nothing, whatever OpenCode's exit status.
+          if [ "$status" -eq 0 ] && [ ! -s .security-audit/REPORT.md ]; then
+            echo "::error title=No report::The agent finished without writing .security-audit/REPORT.md. The event log in the encrypted artifact shows what it did."
+            status=1
           fi
           exit "$status"
 
