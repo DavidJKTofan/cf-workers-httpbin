@@ -300,140 +300,22 @@ To use the `workers.dev` URL instead, set `workersDev: true`. Without `domains` 
 
 GitHub Actions workflows in [`.github/workflows/`](.github/workflows) check every push to `main` and every pull request. They run on standard GitHub-hosted runners, which are free for public repositories, and need no secrets or Cloudflare account. A pull request from someone without write access gets the same checks once a maintainer approves the run: GitHub holds those runs until then. None of the workflows deploys.
 
-Only people with write access to the repository, the owner and collaborators, can start a workflow by hand or re-run one. Nobody else can start the security audit.
+Only people with write access to the repository, the owner and collaborators, can start a workflow by hand or re-run one.
 
 | Workflow | When | What it checks |
 | --- | --- | --- |
 | [CI](.github/workflows/ci.yml) | Push to `main`, pull requests | Generated types, TypeScript, oxlint, Prettier and actionlint. The test suite on Node.js 22.23, 24 and 26. A `cf build`, checked with `cf deploy --prebuilt --dry-run` and profiled with `cf workers check`, uploaded as the `worker-bundle` artifact. `npm run smoke` against `cf dev` |
 | [Security](.github/workflows/security.yml) | Push to `main`, pull requests, weekly | CodeQL for the code and the workflows, zizmor for workflow security, dependency review on pull requests, npm registry signatures and runtime dependency advisories |
-| [Security audit](.github/workflows/security-audit.yml) | By hand, weekly, `main` only | A full audit with Cloudflare's [security-audit skill](https://github.com/cloudflare/security-audit-skill), run by OpenCode through the Cloudflare AI Gateway REST API, with Workers AI's GLM-5.3 by default. The report is encrypted with OpenSSL so only you can read it. Skipped until you add a Cloudflare API token, and fails if the rest of its configuration is missing, see below |
 
 [Dependabot](.github/dependabot.yml) proposes npm and GitHub Actions updates once a week, grouped, and only for releases at least a week old. Every action is pinned to a full commit SHA, which Dependabot keeps current.
 
 `npm run check` runs the same lint, format, type and test checks locally.
 
-### Security audit
-
-The audit runs Cloudflare's security-audit skill with the [OpenCode](https://opencode.ai) agent, and every model call goes through [Cloudflare AI Gateway](https://developers.cloudflare.com/ai-gateway/). GitHub holds a Cloudflare API token, never a provider key. The default model is Workers AI's [`@cf/zai-org/glm-5.3`](https://developers.cloudflare.com/workers-ai/models/glm-5.3/), an agentic coding model with tool calling and a 1M-token context window. It needs the Workers Paid plan or AI Gateway credits, and costs $1.40 per million input tokens and $4.40 per million output tokens. Anthropic and OpenAI models work through the same gateway, paid with [Unified Billing](https://developers.cloudflare.com/ai-gateway/features/unified-billing/) credits. The agent is OpenCode rather than Claude Code because Claude Code speaks only the Anthropic Messages API, which AI Gateway does not offer for Workers AI models.
-
-This is the one workflow that costs money. GitHub runs it for free, but its model calls are billed to your Cloudflare account, and a full audit is long and makes many of them.
-
-#### When it runs
-
-- **By hand**, from `main`. See [Run it](#run-it).
-- **Weekly**, every Monday at 03:17 UTC, on `main`, with the `standard` profile, GLM-5.3 and `high` reasoning effort. GitHub turns off scheduled workflows in a public repository after 60 days without activity; turn it back on under **Actions**. To stop the weekly run, remove the `schedule` trigger from the workflow, or turn the workflow off:
-
-  ```bash
-  gh workflow disable security-audit.yml
-  ```
-
-- **Never** on pushes or pull requests. Started on any branch other than `main`, the job is skipped.
-- **Only by the owner and collaborators.** Starting a workflow by hand needs write access, which GitHub checks. The audit's secrets are in an environment limited to `main`, so neither a fork nor another branch receives them.
-
-Each run checks its configuration first. Without `CLOUDFLARE_API_TOKEN`, the job is skipped. With the token but another setting missing, an unusable certificate, or a gateway that rejects a first small request, it fails in its first steps, before the audit starts.
-
-#### Run it
-
-Under **Actions > Security audit > Run workflow**, keep the branch on `main` and choose:
-
-| Input | Default | What it sets |
-| --- | --- | --- |
-| `profile` | `standard` | How thoroughly the skill covers the code: `quick`, `standard` or `deep` |
-| `model` | `@cf/zai-org/glm-5.3` | The model, named as the AI Gateway REST API names it, and declared in `opencode.json` |
-| `reasoning` | `high` | Reasoning effort: `low`, `medium` or `high` |
-| `agent_budget` | empty | The most agent runs the skill may plan for. Empty lets it choose |
-
-Or start it from a terminal, then follow the run:
-
-```bash
-gh workflow run security-audit.yml --ref main -f profile=quick
-```
-
-```bash
-gh run watch "$(gh run list --workflow security-audit.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
-```
-
-A run takes up to two hours. Its log shows only the configuration checks, the certificate fingerprint, OpenCode's exit status and the agent's one-word final status (`complete` or `incomplete`). A run that ends without `.security-audit/REPORT.md` fails, whatever OpenCode reports, because it audited nothing. The findings are in the encrypted artifact: see [Read the report](#read-the-report).
-
-OpenCode calls the [AI Gateway REST API](https://developers.cloudflare.com/ai-gateway/usage/rest-api/) (`/ai/v1/chat/completions`) through the OpenAI-compatible SDK built into its binary, so it installs no provider package at runtime. Models are named as that API names them: `@cf/zai-org/glm-5.3`, `anthropic/claude-opus-5-5` or `openai/gpt-5.5`. Every model the audit may use must be declared, with its context and output limits, under `provider.ai-gateway.models` in [`.github/security-audit/opencode.json`](.github/security-audit/opencode.json), as GLM-5.3 and gpt-oss-120b are; the run stops with an error naming the model otherwise. Mark a model that supports reasoning effort with `"reasoning": true`: without it OpenCode offers no `reasoning` levels for it. GLM-5.3's context limit is set to 262,144 tokens, a quarter of what it accepts: OpenCode resends the whole conversation on every step and compacts it as it nears that limit, which keeps each step, and the bill, bounded. gpt-oss-120b is declared too, but it proved too small for this skill: it searched for a script to run and wrote no report.
-
-#### Set it up
-
-1. In the dashboard under **AI > AI Gateway**, create a gateway for the audit, for example `security-audit`, or reuse one. Keep authentication on, and add a [spend limit](https://developers.cloudflare.com/ai-gateway/features/spend-limits/), for example 10 US dollars a week. Every audit request carries the [custom metadata](https://developers.cloudflare.com/ai-gateway/observability/custom-metadata/) `app: security-audit`, so on a shared gateway, limit the rule to that value (**Limit by metadata**, key `app`, **Filter by value**). To use Anthropic or OpenAI models, also load AI Gateway credits.
-
-   A [DLP](https://developers.cloudflare.com/ai-gateway/features/dlp/) policy set to **Block** can stop the audit partway, with error `2029` or `2030`, because audit prompts quote the code and discuss credentials, cookies and IP addresses: set such policies to **Flag** on this gateway. The audit's requests ask the gateway not to [log](https://developers.cloudflare.com/ai-gateway/observability/logging/) them (`cf-aig-collect-log: false`), so findings stay out of the gateway's logs while its other traffic is still logged.
-
-2. [Create a Cloudflare API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) with **Account > Workers AI > Read** and **Account > AI Gateway > Run**, and give it an expiry date. AI Gateway permissions cannot be limited to one gateway, so the token works with every gateway in the account.
-3. Under **Settings > Environments**, create an environment named `security-audit` and limit its deployment branches to `main`. Store the token, your account ID and the gateway name in it. The first two commands ask for the value. The account ID is a secret only so that GitHub masks it in the log.
-
-   ```bash
-   gh secret set CLOUDFLARE_API_TOKEN --env security-audit
-   ```
-
-   ```bash
-   gh secret set CLOUDFLARE_ACCOUNT_ID --env security-audit
-   ```
-
-   ```bash
-   gh variable set SECURITY_AUDIT_GATEWAY_ID --env security-audit --body security-audit
-   ```
-
-4. Create an RSA key pair and a self-signed certificate with OpenSSL, and store the certificate, the public half, in the environment as the `SECURITY_AUDIT_RECIPIENT_CERT` secret. The workflow encrypts every report to it. The first command asks for a passphrase that protects the private key, and the second asks for it again.
-
-   ```bash
-   mkdir -p -m 700 ~/.config/security-audit
-   ```
-
-   ```bash
-   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -aes-256-cbc -out ~/.config/security-audit/key.pem
-   ```
-
-   ```bash
-   openssl req -x509 -new -key ~/.config/security-audit/key.pem -sha256 -days 3650 -subj "/CN=security-audit" -out ~/.config/security-audit/cert.pem
-   ```
-
-   ```bash
-   gh secret set SECURITY_AUDIT_RECIPIENT_CERT --env security-audit < ~/.config/security-audit/cert.pem
-   ```
-
-   Keep `key.pem` and its passphrase safe: without them no report can be read. These commands need OpenSSL 3.0 or later (`openssl version`). The LibreSSL that macOS installs as `/usr/bin/openssl` cannot decrypt these reports.
-
-   Each run prints the SHA-256 fingerprint of the certificate it encrypted to. To check that it is yours, compare it with:
-
-   ```bash
-   openssl x509 -in ~/.config/security-audit/cert.pem -noout -fingerprint -sha256
-   ```
-
-#### Read the report
-
-Download the latest run's artifact and decrypt it into `.security-audit/`, which git ignores:
-
-```bash
-gh run download "$(gh run list --workflow security-audit.yml --limit 1 --json databaseId --jq '.[0].databaseId')" --name security-audit
-```
-
-```bash
-mkdir -p .security-audit
-```
-
-```bash
-openssl cms -decrypt -binary -inform DER -in security-audit.tar.gz.cms -recip ~/.config/security-audit/cert.pem -inkey ~/.config/security-audit/key.pem | tar -xzf - -C .security-audit
-```
-
-Start with `.security-audit/report/REPORT.md`. The agent's event log is in `.security-audit/log/`. File confirmed findings as [draft private security advisories](https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/creating-a-repository-security-advisory), never as issues or pull request comments.
-
-#### How it is protected
-
-- **Trusted code only.** The agent reads the code it audits, and text in that code could try to instruct it. So the workflow never runs on pull requests, and runs only on `main`. [`.github/security-audit/opencode.json`](.github/security-audit/opencode.json) denies everything by default, then lets the agent read the checkout, write only to `.security-audit/` and run only the skill's two validators. Sub-agents get the same rules, and web, LSP and question tools stay off. No other configuration can add to it. As the skill requires without a sandbox, the agent installs no dependencies and runs none of the project's code.
-- **Few new dependencies.** The workflow downloads OpenCode 1.19.4, the version that Cloudflare's Sandbox guide pins, from the npm registry and checks it against a pinned SHA-512 before use. ripgrep comes from Ubuntu's signed archive, so OpenCode does not download it from GitHub. OpenCode's update check, model catalogue fetch, package installs (npm is set to offline) and LSP downloads are off. The skill is pinned to a commit. Dependabot does not track the OpenCode and skill pins, so update them by hand.
-- **Findings stay private.** The agent's output and event log never reach the workflow log, the gateway does not log the audit's requests, and the agent cannot post anything. The one exception is OpenCode's own error when it stops before running any tool: it has then read nothing from the repository, and the log shows the error so a startup problem can be fixed without decrypting the report. Before upload, the runner's own OpenSSL encrypts the report and the event log as CMS with AES-256-GCM and RSA-OAEP, and the plain report never leaves the runner. Anyone can download the `security-audit` artifact of a public repository during its 7 days, but only your private key opens it. Without `SECURITY_AUDIT_RECIPIENT_CERT`, the run fails before the audit starts.
-- **Spending has four limits.** Cloudflare enforces the gateway's spend limit whatever the runner does: once it is reached, the gateway answers `429`. A rule filtered on `app: security-audit` caps the audit alone. It is eventually consistent, so a run can pass it slightly. Agent steps in `opencode.json` stop the main agent after 300 and each sub-agent after 100. The optional agent budget makes the skill plan within that many agent runs and still finish with a report. The audit step stops after 110 minutes and the job after 120, and whatever report exists by then is still uploaded.
-
 ### Repository settings
 
 - Under **Settings > Advanced Security**, leave CodeQL **default setup** off. The Security workflow is an advanced setup, and GitHub rejects its results while default setup is on.
 - On the same page, turn on **Dependabot alerts** and **Dependabot security updates**. Alerts list known vulnerabilities in the dependencies. Security updates open pull requests that fix them, without waiting for the weekly schedule.
-- Also turn on **Private vulnerability reporting**, so that anyone can report a vulnerability privately. Reports arrive as draft security advisories, where confirmed audit findings go too.
+- Also turn on **Private vulnerability reporting**, so that anyone can report a vulnerability privately. Reports arrive as draft security advisories.
 - Under **Settings > Actions > General**, keep the workflow permissions at **Read repository contents and packages permissions**, and keep GitHub Actions from creating or approving pull requests. Each workflow asks for anything more itself.
 - On the same page, set approval for fork pull request workflows to **Require approval for all external contributors**. CI and Security then run on a pull request from someone without write access only after you approve it, under the pull request's **Checks** tab.
 - Under **Settings > General > Pull Requests**, turn on **Automatically delete head branches**, so a branch goes away once its pull request is merged.
@@ -458,7 +340,7 @@ public/
   _headers          Security headers for static assets
 test/               Vitest tests that run in the Workers runtime
 scripts/smoke.mjs   Smoke test against a running server
-.github/            CI and security workflows, Dependabot and security audit configuration
+.github/            CI and security workflows, Dependabot configuration
 AGENTS.md           Conventions for contributors and coding agents
 ```
 
